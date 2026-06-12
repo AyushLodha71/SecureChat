@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>SecureChat</title>
+</head>
+<body>
+    <h1>SecureChat</h1>
+    
+    <input type="text" id="userName" placeholder="Enter your username">
+    
+    <!-- Room controls -->
+    <button id="createRoomBtn">Create Room</button>
+    <button id="joinRoomBtn">Join Room</button>
+    
+    <!-- Only shown when joining -->
+    <div id="joinSection" style="display:none">
+        <input type="text" id="roomCode" placeholder="Enter room code">
+        <button id="confirmJoinBtn">Connect</button>
+    </div>
+
+    <!-- Message area — hidden until in a room -->
+    <div id="chatSection" style="display:none">
+        <div id="messages" style="height:300px; overflow-y:scroll; border:1px solid black;"></div>
+        <input type="text" id="messageInput" placeholder="Type a message...">
+        <button id="sendBtn">Send</button>
+    </div>
+
+    <script>
+        const createbtn = document.getElementById('createRoomBtn')
+        const joinbtn = document.getElementById('joinRoomBtn')
+        const confirmbtn = document.getElementById('confirmJoinBtn')
+        const Sendbtn = document.getElementById('sendBtn')
+        const messages = document.getElementById('messages')
+        username = 'Unknown'
+        
+        const ws = new WebSocket('ws://localhost:8765')
+        
+        createbtn.addEventListener('click', function() {
+            username = document.getElementById('userName').value
+            if (username === '') {
+                alert('Please enter a username first')
+                return
+            }
+            ws.send(JSON.stringify({"type": "create_room"}))
+        })
+        
+        joinbtn.addEventListener('click', function() {
+            username = document.getElementById('userName').value
+            if (username === '') {
+                alert('Please enter a username first')
+                return
+            }
+            document.getElementById("joinSection").style.display = "block"
+        })
+        
+        confirmbtn.addEventListener('click', function() {
+            const code = document.getElementById('roomCode').value
+            ws.send(JSON.stringify({"type": "join_room","code": code}))
+        })
+        
+        document.getElementById('roomCode').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                confirmbtn.click()
+            }
+        })
+        
+        Sendbtn.addEventListener("click", function(){
+            const msg = '<p><strong>' + username + ':</strong> ' +  document.getElementById('messageInput').value + '</p>'
+            messages.innerHTML += msg
+            ws.send(JSON.stringify({"type": "message", "message": msg}))
+            document.getElementById('messageInput').value = ''
+        })
+        
+        document.getElementById('messageInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                Sendbtn.click()
+            }
+        })
+
+        ws.onopen = function() {
+        }
+
+        ws.onmessage = function(event) {
+            const data = JSON.parse(event.data)
+            if (data.type === "room_created") {
+                messages.innerHTML = ''
+                messages.innerHTML += '<p>Created room successfully. Code is : ' + data.code + '</p>'
+                messages.innerHTML += '<p>' + username + ' Joined</p>'
+                
+                document.getElementById("chatSection").style.display = "block"
+            } else if (data.type === "room_joined") {
+                messages.innerHTML = ''
+                messages.innerHTML += '<p>Joined room successfully. Code is : ' + data.code + '</p>'
+                messages.innerHTML += '<p>' + username + ' Joined</p>'
+                ws.send(JSON.stringify({"type": "message", "message":'<p>' + username + ' Joined</p>'}))
+                document.getElementById("chatSection").style.display = "block"
+                document.getElementById("joinSection").style.display = "none"
+            } else if (data.type === 'message') {
+                const msg = data.message
+                messages.innerHTML += msg
+            } else if (data.type === 'error') {
+                messages.innerHTML += '<p>' + data.message + '</p>'
+            }
+        }
+    </script>
+</body>
+</html>
