@@ -31,13 +31,13 @@ async def handle_client(websocket):
                     await websocket.send(json.dumps({"type": "error", "message": "Room full or doesn't exist"}))
             elif data["type"] == "public_key":
                 rooms[room_code]["public_keys"].append(data["key"])
-                for client in rooms[room_code]["clients"]:
-                    if client != websocket:
-                        await client.send(json.dumps({"type": "public_key", "key": data["key"]}))
+                if len(rooms[room_code]["public_keys"]) == 2:
+                    for i in range(len(rooms[room_code]["clients"])):
+                        await rooms[room_code]["clients"][i].send(json.dumps({"type": "public_key", "key": rooms[room_code]["public_keys"][1 - i]}))
             elif data["type"] == "message" :
                 for client in rooms[room_code]["clients"]:
                     if client != websocket:
-                        await client.send(json.dumps({"type": "message", "message": data["message"]}))
+                        await client.send(json.dumps({"type": "message", "message": data["message"], "username": data["username"]}))
     finally:
         if room_code and room_code in rooms:
                 for client in rooms[room_code]["clients"]:

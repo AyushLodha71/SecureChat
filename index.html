@@ -31,10 +31,61 @@
         const confirmbtn = document.getElementById('confirmJoinBtn')
         const Sendbtn = document.getElementById('sendBtn')
         const messages = document.getElementById('messages')
+        
+        
+        keypair = null
+        keyArray = null
+
+        async function initialize_keys() {
+            keypair = await crypto.subtle.generateKey(
+                {name: "ECDH", namedCurve: "P-256"},
+                true,
+                ["deriveKey"]
+            )
+            const rawKey = await crypto.subtle.exportKey("raw", keypair.publicKey)
+            keyArray = Array.from(new Uint8Array(rawKey))
+        }
+        
+        initialize_keys()
+
         username = 'Unknown'
+        sharedKey = null;
         
         const ws = new WebSocket('ws://localhost:8765')
         
+        async function encrypt(plaintext) {
+            const iv = crypto.getRandomValues(new Uint8Array(12))
+            const encrypted = await crypto.subtle.encrypt(
+                {name: "AES-GCM", iv: iv},
+                sharedKey,
+                new TextEncoder().encode(plaintext)
+            )
+            const ivBase64 = btoa(String.fromCharCode(...iv))
+            const dataBase64 = btoa(String.fromCharCode(...new Uint8Array(encrypted)))
+            return ivBase64 + "~" + dataBase64
+        }
+
+        async function decrypt(encryptedString) {
+            const [ivBase64, dataBase64] = encryptedString.split("~")
+            // atob: base64 string -> regular string of characters
+            // c=>c.charCodeAt(0): for each character, get its number
+            // eg: "H" -> 72
+            const iv = Uint8Array.from(atob(ivBase64), c => c.charCodeAt(0))
+            const data = Uint8Array.from(atob(dataBase64), c => c.charCodeAt(0))
+            const decrypted = await crypto.subtle.decrypt(
+                {name: "AES-GCM", iv: iv},
+                sharedKey,
+                data
+            )
+            return new TextDecoder().decode(decrypted)
+        }
+
+        function sanitize(str) {
+            const div = document.createElement('div')
+            div.textContent = str
+            return div.innerHTML
+        }
+
         createbtn.addEventListener('click', function() {
             username = document.getElementById('userName').value
             if (username === '') {
@@ -64,10 +115,10 @@
             }
         })
         
-        Sendbtn.addEventListener("click", function(){
-            const msg = '<p><strong>' + username + ':</strong> ' +  document.getElementById('messageInput').value + '</p>'
-            messages.innerHTML += msg
-            ws.send(JSON.stringify({"type": "message", "message": msg}))
+        Sendbtn.addEventListener("click", async function(){
+            const msg = document.getElementById('messageInput').value
+            messages.innerHTML += '<p><strong>' + username + ':</strong> ' +  sanitize(msg) + '</p>'
+            ws.send(JSON.stringify({"type": "message", "message": await encrypt(msg), "username": await encrypt(username + ":")}))
             document.getElementById('messageInput').value = ''
         })
         
@@ -80,24 +131,48 @@
         ws.onopen = function() {
         }
 
-        ws.onmessage = function(event) {
+
+        ws.onmessage = async function(event) {
             const data = JSON.parse(event.data)
             if (data.type === "room_created") {
                 messages.innerHTML = ''
                 messages.innerHTML += '<p>Created room successfully. Code is : ' + data.code + '</p>'
                 messages.innerHTML += '<p>' + username + ' Joined</p>'
-                
                 document.getElementById("chatSection").style.display = "block"
+                ws.send(JSON.stringify({"type": "public_key", "key": keyArray}))
+            } else if (data.type === "public_key") {
+                const otherPublicKey = await crypto.subtle.importKey(
+                    "raw",
+                    new Uint8Array(data.key),
+                    {name: "ECDH", namedCurve: "P-256"},
+                    false,
+                    []
+                )
+                sharedKey = await crypto.subtle.deriveKey(
+                    {name: "ECDH", public: otherPublicKey},
+                    keypair.privateKey,
+                    {name: "AES-GCM", length: 256},
+                    false,
+                    ["encrypt", "decrypt"]
+                )
+                messages.innerHTML += '<p style="text-align:center"><em>Encrypted connection established</em></p>'
             } else if (data.type === "room_joined") {
                 messages.innerHTML = ''
                 messages.innerHTML += '<p>Joined room successfully. Code is : ' + data.code + '</p>'
-                messages.innerHTML += '<p>' + username + ' Joined</p>'
-                ws.send(JSON.stringify({"type": "message", "message":'<p>' + username + ' Joined</p>'}))
+                const msg = '<p>' + username + ' Joined</p>'
+                messages.innerHTML += msg
+                ws.send(JSON.stringify({"type": "public_key", "key": keyArray}))
+                ws.send(JSON.stringify({"type": "message", "message": username + ' Joined', "username": ""}))
                 document.getElementById("chatSection").style.display = "block"
                 document.getElementById("joinSection").style.display = "none"
             } else if (data.type === 'message') {
-                const msg = data.message
-                messages.innerHTML += msg
+                try {
+                    const msg = await decrypt(data.message)
+                    const decryptedUsername = await decrypt(data.username)
+                    messages.innerHTML += '<p><strong>' + sanitize(decryptedUsername) + '</strong> ' + sanitize(msg) + '</p>'
+                } catch {
+                    messages.innerHTML += '<p><strong>' + sanitize(data.username) + '</strong> ' + sanitize(data.message) + '</p>'
+                }
             } else if (data.type === 'error') {
                 messages.innerHTML += '<p>' + data.message + '</p>'
             }
